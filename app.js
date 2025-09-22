@@ -1,213 +1,208 @@
+const DB_NAME  = 'hotwheels-db';
+const STORE    = 'autos';
+let db;
 
-const formulario = document.getElementById('formulario');
-const lista = document.getElementById('lista-autos');
-let autos = JSON.parse(localStorage.getItem('autos')) || [];
-let autoEditando = null;
+/* ---------- 1. Abrir / crear base de datos ---------- */
+async function abrirDB() {
+  db = await idb.openDB(DB_NAME, 1, {
+    upgrade(db) {
+      if (!db.objectStoreNames.contains(STORE)) {
+        db.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
+      }
+    }
+  });
+  /* Migración automática: localStorage → IndexedDB (una sola vez) */
+  const yaMigrado = localStorage.getItem('migrado-a-indexeddb');
+  if (!yaMigrado) {
+    const viejos = JSON.parse(localStorage.getItem('autos') || '[]');
+    if (viejos.length) {
+      const tx = db.transaction(STORE, 'readwrite');
+      await Promise.all(viejos.map(a => tx.store.add(a)));
+      await tx.done;
+      localStorage.removeItem('autos');               // liberamos espacio
+      localStorage.setItem('migrado-a-indexeddb', '1');
+      console.log(`✅ Migrados ${viejos.length} autos a IndexedDB`);
+    }
+  }
+}
 
-function mostrarAutos() {
+/* ---------- 2. CRUD básico ---------- */
+async function guardarAuto(auto) {          // CREATE / UPDATE
+  const tx = db.transaction(STORE, 'readwrite');
+  if (auto.id) {  // update
+    await tx.store.put(auto);
+  } else {        // nuevo
+    delete auto.id;
+    auto.id = await tx.store.add(auto);
+  }
+  await tx.done;
+  return auto.id;
+}
+async function borrarAuto(id) {             // DELETE
+  const tx = db.transaction(STORE, 'readwrite');
+  await tx.store.delete(id);
+  await tx.done;
+}
+async function obtenerTodos() {             // READ
+  const tx = db.transaction(STORE);
+  return await tx.store.getAll();
+}
+
+/* ---------- 3. Variables de la UI ---------- */
+const formulario   = document.getElementById('formulario');
+const lista        = document.getElementById('lista-autos');
+let autos          = [];   // array en memoria
+let autoEditando   = null;
+
+/* ---------- 4. Mostrar lista ---------- */
+function mostrarAutos(arr = autos) {
   lista.innerHTML = '';
-  
-  autos.sort((a, b) => a.nombre.localeCompare(b.nombre));
-  document.getElementById('contador-autos').textContent = `🏎️ Total de carritos: ${autos.length}`;
+  arr.sort((a,b) => a.nombre.localeCompare(b.nombre));
+  document.getElementById('contador-autos').textContent =
+        `🏎️ Total de carritos: ${arr.length}`;
 
-  autos.forEach((auto, index) => {
+  arr.forEach(auto => {
     const li = document.createElement('li');
     li.style.borderLeftColor = auto.color;
 
-    const contenido = document.createElement('span');
-    contenido.textContent = `${auto.nombre} - ${auto.modelo} (${auto.anio})`;
+    const span = document.createElement('span');
+    span.textContent = `${auto.nombre} – ${auto.modelo} (${auto.anio})`;
 
-    const botonEditar = document.createElement('button');
-    botonEditar.textContent = '✏️';
-    botonEditar.onclick = (event) => {
-      event.stopPropagation();
-      editarAuto(index);
-    };
+    const btnEdit = document.createElement('button'); btnEdit.textContent = '✏️';
+    const btnDel  = document.createElement('button'); btnDel.textContent  = '❌';
 
-    const botonEliminar = document.createElement('button');
-    botonEliminar.textContent = '❌';
-    botonEliminar.onclick = (event) => {
-      event.stopPropagation();
-      eliminarAuto(index);
-    };
-
+    btnEdit.onclick = e => { e.stopPropagation(); editarAuto(auto); };
+    btnDel .onclick = e => { e.stopPropagation(); eliminarAuto(auto); };
     li.onclick = () => mostrarDetalle(auto);
-    li.appendChild(contenido);
-    li.appendChild(botonEditar);
-    li.appendChild(botonEliminar);
 
+    li.append(span, btnEdit, btnDel);
     if (auto.foto) {
-      const imagen = document.createElement('img');
-      imagen.src = auto.foto;
-      imagen.alt = "Foto del auto";
-      imagen.style.width = "80px";
-      imagen.style.marginRight = "50px";
-      li.prepend(imagen);
+      const img = new Image();
+      img.src = auto.foto; img.style.cssText = 'width:80px; margin-right:50px;';
+      li.prepend(img);
     }
-
     lista.appendChild(li);
   });
 }
 
-formulario.addEventListener('submit', (e) => {
+/* ---------- 5. Agregar / modificar ---------- */
+formulario.addEventListener('submit', async e => {
   e.preventDefault();
 
-  const nombre = document.getElementById('nombre').value;
-  const modelo = document.getElementById('modelo').value;
-  const anio = document.getElementById('anio').value;
-  const color = document.getElementById('color').value;
-  const archivoFoto = document.getElementById('foto').files[0];
+  const nombre = formulario.nombre.value.trim();
+  const modelo = formulario.modelo.value.trim();
+  const anio   = formulario.anio.value;
+  const color  = formulario.color.value;
+  const file   = formulario.foto.files[0];
 
-  if (archivoFoto) {
-    const lector = new FileReader();
-    lector.onload = function () {
-      const img = new Image();
-      img.onload = function () {
-        const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 640;
-        const MAX_HEIGHT = 480;
-        canvas.width = MAX_WIDTH;
-        canvas.height = MAX_HEIGHT;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, MAX_WIDTH, MAX_HEIGHT);
-        const dataURL = canvas.toDataURL('image/jpeg', 0.7);
-        guardarAuto(nombre, modelo, anio, color, dataURL);
-      };
-      img.src = lector.result;
-    };
-    lector.readAsDataURL(archivoFoto);
-  } else {
-    guardarAuto(nombre, modelo, anio, color, null);
+  let foto = null;
+  if (file) {
+    foto = await comprimirImagen(file);
   }
-});
 
-function guardarAuto(nombre, modelo, anio, color, foto) {
-  const confirmacion = confirm(`¿Deseas agregar el auto "${nombre} - ${modelo} (${anio})"?`);
-  if (!confirmacion) return;
-
-  const autoNuevo = { nombre, modelo, anio, color, foto };
-  if (autoEditando !== null) {
-    autos[autoEditando] = autoNuevo;
+  const nuevo = { nombre, modelo, anio, color, foto };
+  if (autoEditando) {          // modificación
+    nuevo.id = autoEditando.id;
+    await guardarAuto(nuevo);
     autoEditando = null;
-  } else {
-    autos.push(autoNuevo);
+  } else {                     // alta
+    await guardarAuto(nuevo);
   }
-  localStorage.setItem('autos', JSON.stringify(autos));
-  mostrarAutos();
   formulario.reset();
-}
-
-function eliminarAuto(index) {
-  const auto = autos[index];
-  const advertencia = confirm(`⚠️ Vas a eliminar "${auto.nombre} - ${auto.modelo}". Esta acción no se puede deshacer. ¿Continuar?`);
-  if (!advertencia) return;
-  const confirmacionFinal = confirm(`¿Estás completamente seguro de eliminar "${auto.nombre} - ${auto.modelo}"?`);
-  if (!confirmacionFinal) return;
-
-  autos.splice(index, 1);
-  localStorage.setItem('autos', JSON.stringify(autos));
-  mostrarAutos();
-}
-
-function editarAuto(index) {
-  const auto = autos[index];
-  document.getElementById('nombre').value = auto.nombre;
-  document.getElementById('modelo').value = auto.modelo;
-  document.getElementById('anio').value = auto.anio;
-  document.getElementById('color').value = auto.color;
-  autoEditando = index;
-}
-
-function mostrarDetalle(auto) {
-  document.getElementById('modal-foto').src = auto.foto || '';
-  document.getElementById('modal-nombre').textContent = auto.nombre;
-  document.getElementById('modal-modelo').textContent = auto.modelo;
-  document.getElementById('modal-anio').textContent = auto.anio;
-  document.getElementById('modal-color').textContent = auto.color;
-  document.getElementById('modal-detalle').style.display = 'flex';
-}
-
-function cerrarModal() {
-  document.getElementById('modal-detalle').style.display = 'none';
-}
-
-document.getElementById('exportar').addEventListener('click', () => {
-  const data = JSON.stringify(autos, null, 2);
-  const blob = new Blob([data], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const enlace = document.createElement('a');
-  enlace.href = url;
-  enlace.download = 'coleccion_hotwheels.json';
-  enlace.click();
-  URL.revokeObjectURL(url);
+  await cargarYMostrar();
 });
 
-document.getElementById('importar').addEventListener('change', (evento) => {
-  const archivo = evento.target.files[0];
-  if (!archivo) return;
-
-  const lector = new FileReader();
-  lector.onload = (e) => {
-    try {
-      const datosImportados = JSON.parse(e.target.result);
-      if (Array.isArray(datosImportados)) {
-        autos = datosImportados;
-        localStorage.setItem('autos', JSON.stringify(autos));
-        mostrarAutos();
-        alert("🎉 Colección importada correctamente.");
-      } else {
-        alert("⚠️ El archivo no contiene una colección válida.");
-      }
-    } catch (err) {
-      alert("⚠️ Error al leer el archivo.");
-    }
-  };
-  lector.readAsText(archivo);
-});
-
-const buscador = document.getElementById('buscador');
-buscador.addEventListener('input', () => {
-  const texto = buscador.value.toLowerCase();
-  const autosFiltrados = autos.filter(auto =>
-    auto.nombre.toLowerCase().includes(texto) ||
-    auto.modelo.toLowerCase().includes(texto)
-  );
-  mostrarAutosFiltrados(autosFiltrados);
-});
-
-function mostrarAutosFiltrados(listaFiltrada) {
-  lista.innerHTML = '';
-  listaFiltrada.forEach((auto, index) => {
-    const li = document.createElement('li');
-    li.style.borderLeftColor = auto.color;
-
-    const contenido = document.createElement('span');
-    contenido.textContent = `${auto.nombre} - ${auto.modelo} (${auto.anio})`;
-
-    const botonEditar = document.createElement('button');
-    botonEditar.textContent = '✏️';
-    botonEditar.onclick = () => editarAuto(index);
-
-    const botonEliminar = document.createElement('button');
-    botonEliminar.textContent = '❌';
-    botonEliminar.onclick = () => eliminarAuto(index);
-
-    li.onclick = () => mostrarDetalle(auto);
-    li.appendChild(contenido);
-    li.appendChild(botonEditar);
-    li.appendChild(botonEliminar);
-
-    if (auto.foto) {
-      const imagen = document.createElement('img');
-      imagen.src = auto.foto;
-      imagen.alt = "Foto del auto";
-      imagen.style.width = "80px";
-      imagen.style.marginRight = "50px";
-      li.prepend(imagen);
-    }
-
-    lista.appendChild(li);
+async function comprimirImagen(file) {
+  return new Promise(res => {
+    const reader = new FileReader();
+    reader.onload = e => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const max = 640;
+        canvas.width  = max;
+        canvas.height = max;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, max, max);
+        res(canvas.toDataURL('image/jpeg', 0.7));
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
   });
 }
 
-mostrarAutos();
+/* ---------- 6. Eliminar ---------- */
+async function eliminarAuto(auto) {
+  const ok = confirm(`¿Eliminar "${auto.nombre} – ${auto.modelo}"?`);
+  if (!ok) return;
+  await borrarAuto(auto.id);
+  await cargarYMostrar();
+}
+
+/* ---------- 7. Editar ---------- */
+function editarAuto(auto) {
+  autoEditando = auto;
+  formulario.nombre.value = auto.nombre;
+  formulario.modelo.value = auto.modelo;
+  formulario.anio.value   = auto.anio;
+  formulario.color.value  = auto.color;
+}
+
+/* ---------- 8. Detalle modal ---------- */
+function mostrarDetalle(auto) {
+  const m = id => document.getElementById(id);
+  m('modal-foto').src     = auto.foto || '';
+  m('modal-nombre').textContent = auto.nombre;
+  m('modal-modelo').textContent = auto.modelo;
+  m('modal-anio').textContent   = auto.anio;
+  m('modal-color').textContent  = auto.color;
+  m('modal-detalle').style.display = 'flex';
+}
+window.cerrarModal = () =>
+  document.getElementById('modal-detalle').style.display = 'none';
+
+/* ---------- 9. Exportar / Importar ---------- */
+document.getElementById('exportar').onclick = async () => {
+  const todos = await obtenerTodos();
+  const blob  = new Blob([JSON.stringify(todos, null, 2)], {type: 'application/json'});
+  const url   = URL.createObjectURL(blob);
+  const a     = document.createElement('a');
+  a.href = url; a.download = 'coleccion_hotwheels.json'; a.click();
+  URL.revokeObjectURL(url);
+};
+document.getElementById('importar').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const txt  = await file.text();
+    const data = JSON.parse(txt);
+    if (!Array.isArray(data)) throw 'Formato inválido';
+    const tx = db.transaction(STORE, 'readwrite');
+    await Promise.all(data.map(a => tx.store.add(a)));
+    await tx.done;
+    alert('🎉 Colección importada');
+    await cargarYMostrar();
+  } catch (err) {
+    alert('⚠️ Error al importar: ' + err);
+  }
+});
+
+/* ---------- 10. Buscador ---------- */
+document.getElementById('buscador').addEventListener('input', e => {
+  const q = e.target.value.toLowerCase();
+  const filtrados = autos.filter(a =>
+      a.nombre.toLowerCase().includes(q) ||
+      a.modelo.toLowerCase().includes(q));
+  mostrarAutos(filtrados);
+});
+
+/* ---------- 11. Cargar todo y arrancar ---------- */
+async function cargarYMostrar() {
+  autos = await obtenerTodos();
+  mostrarAutos();
+}
+window.addEventListener('DOMContentLoaded', async () => {
+  await abrirDB();
+  await cargarYMostrar();
+});
