@@ -1,14 +1,5 @@
 <!DOCTYPE html>
 <html lang="es">
-<link href="manifest.json" rel="manifest" />
-<script>
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js')
-      .then(() => console.log('✅ Service Worker registrado'))
-      .catch(error => console.log('❌ Error SW:', error));
-  }
-</script>
-
 <head>
   <link href="logo2.jpg" rel="icon" type="image/png" />
   <link href="manifest.json" rel="manifest" />
@@ -38,15 +29,17 @@
     <input id="nombre" placeholder="Nombre" required="" type="text" />
     <input id="modelo" placeholder="Modelo" required="" type="text" />
     <input id="anio" placeholder="Año" required="" type="number" />
-    <input id="color" title="Color del auto" type="color" />
-    <input accept="image/*" id="foto" type="file" />
+    <input id="color" title="Color del auto" type="color" value="#000000" />
+    <div class="foto-opciones">
+      <button id="abrir-camara" type="button">📷 Tomar foto</button>
+      <label class="elegir-foto" for="foto">🖼️ Elegir archivo</label>
+      <input accept="image/*" id="foto" type="file" />
+    </div>
     <button type="submit">Agregar Auto</button>
   </form>
   <ul id="lista-autos"></ul>
   <button id="exportar">📤 Exportar colección</button>
   <input accept=".json" id="importar" type="file" />
-  <script src="idb.min.js"></script>
-  <script src="app.js"></script>
   <!-- Modal para mostrar detalles del auto -->
   <div id="modal-detalle"
     style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.7); justify-content:center; align-items:center;">
@@ -61,19 +54,26 @@
     </div>
   </div>
 
-  <div id="camera-container">
-    <video autoplay="" id="video" playsinline=""></video>
-    <canvas id="canvas" style="display:none;"></canvas>
+  <div id="camera-container" class="camera-overlay" hidden>
+    <div class="camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title">
+      <h2 id="camera-title">Tomar foto del carrito</h2>
+      <video autoplay muted playsinline id="video"></video>
+      <canvas id="canvas" hidden></canvas>
+      <div class="camera-actions">
+        <button id="capturar-foto" type="button">Tomar foto</button>
+        <button id="cancelar-camara" type="button">Cancelar</button>
+      </div>
+    </div>
   </div>
   <script>
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js')
-          .then(reg => console.log('✅ Service Worker registrado:', reg.scope))
-          .catch(err => console.error('❌ Error al registrar el Service Worker:', err));
-      });
+      navigator.serviceWorker.register('sw.js')
+        .then(reg => console.log('✅ Service Worker registrado:', reg.scope))
+        .catch(err => console.error('❌ Error al registrar el Service Worker:', err));
     }
   </script>
+  <script src="idb.min.js"></script>
+  <script type="module" src="app.js"></script>
 
 </body>
 

@@ -1,7 +1,7 @@
 {
     "name": "HotWheels Collector",
     "short_name": "HotWheels",
-    "start_url": "/HotWheels/index.html",
+    "start_url": "./index.html",
     "display": "standalone",
     "background_color": "#ffe259",
     "theme_color": "#f77f00",

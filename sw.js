@@ -1,44 +1,48 @@
-const CACHE_NAME = 'hotwheels-cache-v1';
-const urlsToCache = [
-  '/',
-  '/HotWheels/index.html',
-  '/HotWheels/style.css',
-  '/HotWheels/app.js',
-  '/HotWheels/manifest.json',
-  '/HotWheels/icon-192.png',
-  '/HotWheels/icon-512.png'
+const CACHE_NAME = 'hotwheels-cache-v6';
+const ASSETS = [
+  'index.html',
+  'style.css',
+  'app.js',
+  'collection.js',
+  'database.js',
+  'images.js',
+  'idb.min.js',
+  'manifest.json',
+  'logo2.jpg',
+  'icon-192.png',
+  'icon-512.png'
 ];
+const SCOPE_URL = new URL(self.registration.scope);
+const URLS_TO_CACHE = ASSETS.map(asset => new URL(asset, SCOPE_URL).href);
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => {
-      return cache.addAll(urlsToCache);
-    })
+    caches.open(CACHE_NAME)
+      .then(cache => cache.addAll(URLS_TO_CACHE))
+      .then(() => self.skipWaiting())
   );
-  console.log('✅ SW instalado y archivos cacheados');
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys().then(keys => Promise.all(
+      keys.filter(key => key.startsWith('hotwheels-cache-') && key !== CACHE_NAME)
+        .map(key => caches.delete(key))
+    )).then(() => self.clients.claim())
+  );
 });
 
 self.addEventListener('fetch', event => {
+  const requestUrl = new URL(event.request.url);
+  if (event.request.method !== 'GET' ||
+      requestUrl.origin !== SCOPE_URL.origin ||
+      !requestUrl.pathname.startsWith(SCOPE_URL.pathname)) {
+    return;
+  }
+
   event.respondWith(
-    caches.match(event.request).then(response => {
-      return response || fetch(event.request);
-    })
+    caches.open(CACHE_NAME).then(async cache =>
+      (await cache.match(event.request)) || fetch(event.request)
+    )
   );
 });
-
-
-self.addEventListener('install', e => {
-  console.log('✅ SW instalado');
-});
-
-self.addEventListener('fetch', e => {
-  // Este SW no hace caché aún, pero asegura que se instale como PWA
-});
-
-if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js')
-            .then(reg => console.log('✅ Service Worker registrado:', reg.scope))
-            .catch(err => console.error('❌ Error al registrar el Service Worker:', err));
-    });
-}

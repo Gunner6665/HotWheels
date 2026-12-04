@@ -1,65 +1,24 @@
-const DB_NAME  = 'hotwheels-db';
-const STORE    = 'autos';
+import { buscarAutos, resolverFoto, textoContador, validarAutosImportados } from './collection.js';
+import { abrirDB, borrarAuto, guardarAuto, importarAutos, obtenerTodos } from './database.js';
+import { comprimirImagen } from './images.js';
+
 let db;
-
-/* ---------- 1. Abrir / crear base de datos ---------- */
-async function abrirDB() {
-  db = await idb.openDB(DB_NAME, 1, {
-    upgrade(db) {
-      if (!db.objectStoreNames.contains(STORE)) {
-        db.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
-      }
-    }
-  });
-  /* Migración automática: localStorage → IndexedDB (una sola vez) */
-  const yaMigrado = localStorage.getItem('migrado-a-indexeddb');
-  if (!yaMigrado) {
-    const viejos = JSON.parse(localStorage.getItem('autos') || '[]');
-    if (viejos.length) {
-      const tx = db.transaction(STORE, 'readwrite');
-      await Promise.all(viejos.map(a => tx.store.add(a)));
-      await tx.done;
-      localStorage.removeItem('autos');               // liberamos espacio
-      localStorage.setItem('migrado-a-indexeddb', '1');
-      console.log(`✅ Migrados ${viejos.length} autos a IndexedDB`);
-    }
-  }
-}
-
-/* ---------- 2. CRUD básico ---------- */
-async function guardarAuto(auto) {          // CREATE / UPDATE
-  const tx = db.transaction(STORE, 'readwrite');
-  if (auto.id) {  // update
-    await tx.store.put(auto);
-  } else {        // nuevo
-    delete auto.id;
-    auto.id = await tx.store.add(auto);
-  }
-  await tx.done;
-  return auto.id;
-}
-async function borrarAuto(id) {             // DELETE
-  const tx = db.transaction(STORE, 'readwrite');
-  await tx.store.delete(id);
-  await tx.done;
-}
-async function obtenerTodos() {             // READ
-  const tx = db.transaction(STORE);
-  return await tx.store.getAll();
-}
 
 /* ---------- 3. Variables de la UI ---------- */
 const formulario   = document.getElementById('formulario');
 const lista        = document.getElementById('lista-autos');
 let autos          = [];   // array en memoria
 let autoEditando   = null;
+let fotoCapturada  = null;
+let flujoCamara    = null;
 
 /* ---------- 4. Mostrar lista ---------- */
-function mostrarAutos(arr = autos) {
+function mostrarAutos(arr = buscarAutos(autos, document.getElementById('buscador').value)) {
   lista.innerHTML = '';
   arr.sort((a,b) => a.nombre.localeCompare(b.nombre));
+  const consulta = document.getElementById('buscador').value;
   document.getElementById('contador-autos').textContent =
-        `🏎️ Total de carritos: ${arr.length}`;
+    textoContador(autos.length, arr.length, consulta);
 
   arr.forEach(auto => {
     const li = document.createElement('li');
@@ -89,60 +48,105 @@ function mostrarAutos(arr = autos) {
 formulario.addEventListener('submit', async e => {
   e.preventDefault();
 
-  const nombre = formulario.nombre.value.trim();
-  const modelo = formulario.modelo.value.trim();
-  const anio   = formulario.anio.value;
-  const color  = formulario.color.value;
-  const file   = formulario.foto.files[0];
+  try {
+    const nombre = formulario.nombre.value.trim();
+    const modelo = formulario.modelo.value.trim();
+    const anio   = formulario.anio.value;
+    const color  = formulario.color.value;
+    const file   = fotoCapturada || formulario.foto.files[0];
+    const fotoNueva = file ? await comprimirImagen(file) : null;
+    const foto = resolverFoto(fotoNueva, autoEditando);
 
-  let foto = null;
-  if (file) {
-    foto = await comprimirImagen(file);
-  }
-
-  const nuevo = { nombre, modelo, anio, color, foto };
-  if (autoEditando) {          // modificación
-    nuevo.id = autoEditando.id;
-    await guardarAuto(nuevo);
+    const nuevo = { nombre, modelo, anio, color, foto };
+    if (autoEditando) nuevo.id = autoEditando.id;
+    await guardarAuto(db, nuevo);
     autoEditando = null;
-  } else {                     // alta
-    await guardarAuto(nuevo);
+    fotoCapturada = null;
+    formulario.reset();
+    await cargarYMostrar();
+  } catch (error) {
+    console.error('Error al guardar el auto:', error);
+    alert(`No se pudo guardar el auto. ${error.message || error}`);
   }
-  formulario.reset();
-  await cargarYMostrar();
 });
 
-async function comprimirImagen(file) {
-  return new Promise(res => {
-    const reader = new FileReader();
-    reader.onload = e => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const max = 640;
-        canvas.width  = max;
-        canvas.height = max;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, max, max);
-        res(canvas.toDataURL('image/jpeg', 0.7));
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
-  });
+const videoCamara = document.getElementById('video');
+const contenedorCamara = document.getElementById('camera-container');
+
+async function cerrarCamara() {
+  if (flujoCamara) {
+    flujoCamara.getTracks().forEach(track => track.stop());
+    flujoCamara = null;
+  }
+  videoCamara.srcObject = null;
+  contenedorCamara.hidden = true;
 }
+
+document.getElementById('abrir-camara').addEventListener('click', async () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    alert('Para usar la cámara, abre la colección desde una dirección HTTPS en un navegador compatible.');
+    return;
+  }
+
+  try {
+    flujoCamara = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false
+    });
+    videoCamara.srcObject = flujoCamara;
+    contenedorCamara.hidden = false;
+    await videoCamara.play();
+  } catch (error) {
+    await cerrarCamara();
+    alert(`No se pudo abrir la cámara. Revisa los permisos del navegador e inténtalo de nuevo. (${error.name})`);
+  }
+});
+
+document.getElementById('capturar-foto').addEventListener('click', async () => {
+  if (!videoCamara.videoWidth || !videoCamara.videoHeight) {
+    alert('La cámara todavía se está iniciando. Inténtalo de nuevo en un momento.');
+    return;
+  }
+
+  const canvas = document.getElementById('canvas');
+  canvas.width = videoCamara.videoWidth;
+  canvas.height = videoCamara.videoHeight;
+
+  try {
+    const contexto = canvas.getContext('2d');
+    if (!contexto) throw new Error('No se pudo preparar la cámara.');
+    contexto.drawImage(videoCamara, 0, 0);
+
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    if (!blob) throw new Error('No se pudo preparar la foto.');
+
+    fotoCapturada = new File([blob], 'foto-hotwheels.jpg', { type: 'image/jpeg' });
+    document.getElementById('foto').value = '';
+    await cerrarCamara();
+  } catch (error) {
+    console.error('Error al capturar la foto:', error);
+    alert(`No se pudo preparar la foto. ${error.message || error}`);
+  }
+});
+
+document.getElementById('cancelar-camara').addEventListener('click', cerrarCamara);
+document.getElementById('foto').addEventListener('change', () => {
+  fotoCapturada = null;
+});
 
 /* ---------- 6. Eliminar ---------- */
 async function eliminarAuto(auto) {
   const ok = confirm(`¿Eliminar "${auto.nombre} – ${auto.modelo}"?`);
   if (!ok) return;
-  await borrarAuto(auto.id);
+  await borrarAuto(db, auto.id);
   await cargarYMostrar();
 }
 
 /* ---------- 7. Editar ---------- */
 function editarAuto(auto) {
   autoEditando = auto;
+  fotoCapturada = null;
+  formulario.foto.value = '';
   formulario.nombre.value = auto.nombre;
   formulario.modelo.value = auto.modelo;
   formulario.anio.value   = auto.anio;
@@ -164,7 +168,7 @@ window.cerrarModal = () =>
 
 /* ---------- 9. Exportar / Importar ---------- */
 document.getElementById('exportar').onclick = async () => {
-  const todos = await obtenerTodos();
+  const todos = await obtenerTodos(db);
   const blob  = new Blob([JSON.stringify(todos, null, 2)], {type: 'application/json'});
   const url   = URL.createObjectURL(blob);
   const a     = document.createElement('a');
@@ -176,33 +180,30 @@ document.getElementById('importar').addEventListener('change', async e => {
   if (!file) return;
   try {
     const txt  = await file.text();
-    const data = JSON.parse(txt);
-    if (!Array.isArray(data)) throw 'Formato inválido';
-    const tx = db.transaction(STORE, 'readwrite');
-    await Promise.all(data.map(a => tx.store.add(a)));
-    await tx.done;
-    alert('🎉 Colección importada');
+    const autosValidados = validarAutosImportados(JSON.parse(txt));
+    const { importados, omitidos } = await importarAutos(db, autosValidados);
+    alert(`🎉 Autos importados: ${importados}. IDs existentes omitidos: ${omitidos}.`);
     await cargarYMostrar();
   } catch (err) {
-    alert('⚠️ Error al importar: ' + err);
+    console.error('Error al importar la colección:', err);
+    alert(`⚠️ No se pudo importar la colección. ${err.message || err}`);
+  } finally {
+    e.target.value = '';
   }
 });
 
 /* ---------- 10. Buscador ---------- */
 document.getElementById('buscador').addEventListener('input', e => {
-  const q = e.target.value.toLowerCase();
-  const filtrados = autos.filter(a =>
-      a.nombre.toLowerCase().includes(q) ||
-      a.modelo.toLowerCase().includes(q));
+  const filtrados = buscarAutos(autos, e.target.value);
   mostrarAutos(filtrados);
 });
 
 /* ---------- 11. Cargar todo y arrancar ---------- */
 async function cargarYMostrar() {
-  autos = await obtenerTodos();
+  autos = await obtenerTodos(db);
   mostrarAutos();
 }
 window.addEventListener('DOMContentLoaded', async () => {
-  await abrirDB();
+  db = await abrirDB();
   await cargarYMostrar();
 });

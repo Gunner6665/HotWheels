@@ -26,6 +26,54 @@ form {
   margin-bottom: 20px;
 }
 
+.foto-opciones {
+  display: flex;
+  gap: 10px;
+}
+
+.foto-opciones > button,
+.elegir-foto {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 6px;
+  border: 0;
+  border-radius: 8px;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 15px;
+  text-align: center;
+  cursor: pointer;
+  background-color: #f77f00;
+  color: white;
+  transition: background-color 0.3s ease, transform 0.2s ease;
+}
+
+.foto-opciones > button:hover,
+.elegir-foto:hover {
+  background-color: #d62828;
+  transform: scale(1.02);
+}
+
+.foto-opciones input[type="file"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.foto-opciones:focus-within .elegir-foto {
+  outline: 2px solid #333;
+  outline-offset: 2px;
+}
+
 input[type="text"],
 input[type="number"],
 input[type="color"],
@@ -38,18 +86,6 @@ button {
   border: 1px solid #ccc;
   outline: none;
   box-sizing: border-box;
-}
-
-button {
-  background-color: #f77f00;
-  color: white;
-  border: none;
-  cursor: pointer;
-  transition: 0.3s ease;
-}
-
-button:hover {
-  background-color: #d62828;
 }
 
 #buscador {
@@ -92,6 +128,47 @@ li button {
   margin-left: 5px;
   font-size: 18px;
   padding: 6px 10px;
+}
+
+.camera-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.75);
+}
+
+.camera-overlay[hidden] {
+  display: none;
+}
+
+.camera-dialog {
+  width: min(100%, 500px);
+  padding: 20px;
+  border-radius: 12px;
+  background: white;
+  box-sizing: border-box;
+}
+
+.camera-dialog video {
+  display: block;
+  width: 100%;
+  max-height: 65vh;
+  background: #222;
+  object-fit: contain;
+}
+
+.camera-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.camera-actions button {
+  flex: 1;
 }
 
 
